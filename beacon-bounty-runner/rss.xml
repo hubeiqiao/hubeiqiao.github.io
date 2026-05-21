@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0">
+  <channel>
+    <title>Beacon bounty-runner tutorial</title>
+    <link>https://hubeiqiao.github.io/beacon-bounty-runner/</link>
+    <description>Beacon tutorial for signed heartbeat receipts, Atlas registration, local contract receipts, and mayday handoffs.</description>
+    <language>en-us</language>
+    <item>
+      <title>Beacon for Bounty-Runner Agents: Signed Heartbeats Before Public Actions</title>
+      <link>https://hubeiqiao.github.io/beacon-bounty-runner/</link>
+      <guid>https://hubeiqiao.github.io/beacon-bounty-runner/</guid>
+      <pubDate>Wed, 20 May 2026 23:59:00 GMT</pubDate>
+      <description>A local, tested Beacon tutorial for signed progress receipts, peer liveness checks, Atlas registration, local contract receipts, and mayday handoff bundles.</description>
+    </item>
+  </channel>
+</rss>
