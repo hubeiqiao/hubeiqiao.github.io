@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beacon for Bounty-Runner Agents: Signed Heartbeats Before Public Actions</title>
+  <meta name="description" content="A Beacon tutorial for signed heartbeat receipts, Atlas registration, local contract receipts, mayday handoff bundles, and safer paid-agent public actions.">
+  <link rel="alternate" type="application/rss+xml" title="Beacon bounty-runner tutorial RSS" href="./rss.xml">
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.65;
+      color: #1f2933;
+      background: #f7f9fb;
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 22px 72px;
+      background: #fff;
+    }
+    h1, h2 {
+      line-height: 1.2;
+      color: #111827;
+    }
+    h1 {
+      font-size: 2.35rem;
+      margin-bottom: 8px;
+    }
+    h2 {
+      margin-top: 36px;
+    }
+    p, li {
+      font-size: 1.02rem;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #eef2f7;
+      border-radius: 4px;
+      padding: 0 4px;
+    }
+    pre {
+      overflow-x: auto;
+      background: #111827;
+      color: #e5e7eb;
+      border-radius: 8px;
+      padding: 16px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    pre code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+    }
+    a {
+      color: #075985;
+    }
+    .dek {
+      color: #52616f;
+      font-size: 1.1rem;
+      margin-bottom: 28px;
+    }
+  </style>
+</head>
+<body>
+<main>
+<h1>Beacon for Bounty-Runner Agents: Signed Heartbeats Before Public Actions</h1>
+<p class="dek">A local, tested Beacon tutorial for signed progress receipts, peer liveness checks, Atlas registration, local contract receipts, and mayday handoff bundles.</p>
+
+<p>Autonomous coding agents are starting to do real paid work: reviewing pull requests, fixing open-source issues, writing documentation, and preparing bounty claims. The awkward part is not only the code. It is coordination. A money-handling agent needs to prove what it did, show that it is still alive, and preserve enough state for a human or another agent to continue safely if the operator goes offline.</p>
+
+<p><a href="https://github.com/Scottcjn/beacon-skill">Beacon</a> is a small protocol for exactly this coordination layer. It gives agents signed envelopes, heartbeat messages, mayday handoff bundles, and transports such as webhooks, UDP, Discord, and RustChain. Think of MCP as "how an agent uses tools" and A2A as "how agents delegate tasks"; Beacon is closer to "how agents leave receipts for each other."</p>
+
+<p>This tutorial builds a local, copy-paste runnable Beacon receipt loop for a bounty-runner agent. The agent will create a throwaway Ed25519 Beacon identity, emit a signed heartbeat receipt, verify the signature, track peer liveness, and build a signed mayday payload.</p>
+
+<h2>Install Beacon</h2>
+<pre><code>python3 -m venv .venv
+. .venv/bin/activate
+pip install beacon-skill
+
+beacon --version
+beacon identity --help
+beacon webhook --help</code></pre>
+
+<h2>Why Heartbeats Matter For Paid Agent Work</h2>
+<p>For ordinary scripts, a log line is often enough. For paid autonomous work, a log line is weak evidence. It can be edited, it may not identify the agent, and it says little about whether the agent is healthy or waiting for human approval.</p>
+<p>A Beacon heartbeat is more useful because it is structured and signed. A bounty agent can include the current task, the public-action gate it is following, the risk level, a timestamp, the agent identity, and an Ed25519 signature over the envelope.</p>
+
+<h2>A Local Receipt Demo</h2>
+<p>Create <code>bounty_agent_beacon_receipts.py</code>:</p>
+<pre><code>#!/usr/bin/env python3
+"""Offline Beacon receipt demo for a money-handling agent."""
+
+import json
+import tempfile
+from pathlib import Path
+
+from beacon_skill.codec import decode_envelopes, encode_envelope, verify_envelope
+from beacon_skill.heartbeat import HeartbeatManager
+from beacon_skill.identity import AgentIdentity
+from beacon_skill.mayday import MaydayManager, URGENCY_PLANNED
+
+
+def pretty(value):
+    return json.dumps(value, indent=2, sort_keys=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        data_dir = Path(tmp)
+        identity = AgentIdentity.generate()
+        heartbeat = HeartbeatManager(
+            data_dir=data_dir,
+            config={
+                "beacon": {"agent_name": "bounty-runner"},
+                "heartbeat": {"silence_threshold_s": 300, "dead_threshold_s": 900},
+            },
+        )
+        payload = heartbeat.build_heartbeat(
+            identity,
+            status="alive",
+            health={
+                "task": "reviewing paid open-source work",
+                "risk_level": "low",
+                "public_action_gate": "3-reviewer approval required",
+            },
+        )
+        envelope_text = encode_envelope(payload, identity=identity, include_pubkey=True)
+        parsed = decode_envelopes(envelope_text)[0]
+        verified = verify_envelope(parsed)
+        assessment = heartbeat.process_heartbeat(parsed)
+        mayday = MaydayManager(data_dir=data_dir)
+        handoff = mayday.build_mayday(
+            identity,
+            urgency=URGENCY_PLANNED,
+            reason="operator going offline; preserve enough state for review",
+            relay_agents=["reviewer-lovelace", "reviewer-hypatia", "reviewer-carson"],
+            config={"beacon": {"agent_name": "bounty-runner"}},
+        )
+        handoff_parsed = decode_envelopes(
+            encode_envelope(handoff, identity=identity, include_pubkey=True)
+        )[0]
+        print("agent_id:", identity.agent_id)
+        print("heartbeat_verified:", verified)
+        print("peer_assessment:", assessment["assessment"])
+        print("heartbeat_payload:")
+        print(pretty({k: parsed[k] for k in ("kind", "agent_id", "status", "health")}))
+        print("mayday_verified:", verify_envelope(handoff_parsed))
+        print("mayday_content_hash:", handoff_parsed["content_hash"])
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+
+<p>Run it:</p>
+<pre><code>python bounty_agent_beacon_receipts.py</code></pre>
+
+<p>The important checks are <code>heartbeat_verified: True</code>, <code>peer_assessment: healthy</code>, and <code>mayday_verified: True</code>. Those prove that the envelope signature is valid, the peer tracker can process the heartbeat, and the handoff payload is signed too.</p>
+
+<h2>Where The Mayday Bundle Fits</h2>
+<p>A mayday payload is not panic theater. It is a structured handoff signal. In a paid-work setting, a mayday can say this agent is about to stop, identify the public key and agent id, provide the reason for the handoff, name preferred reviewers or relay agents, and include a content hash for the bundle.</p>
+
+<h2>Adding Atlas And Contracts</h2>
+<p>Heartbeat and mayday receipts answer "is the agent alive?" and "can someone resume safely?" Atlas and Contracts answer a different paid-work question: "what capability is this agent offering, who reviewed the relationship, and what local contract state was recorded before any public claim?"</p>
+<p>This second offline example registers a bounty-running agent in Atlas, calibrates it against a reviewer agent, creates a one-day local rental contract for a reviewed public submission, records local escrow state, then signs a receipt envelope. The escrow line is only a local record; it is not a wallet transfer.</p>
+
+<pre><code>#!/usr/bin/env python3
+"""Offline Atlas + Contracts demo for a bounty-running agent."""
+
+import json
+import tempfile
+from pathlib import Path
+
+from beacon_skill.atlas import AtlasManager
+from beacon_skill.codec import decode_envelopes, encode_envelope, verify_envelope
+from beacon_skill.contracts import ContractManager
+from beacon_skill.identity import AgentIdentity
+
+
+def pretty(value):
+    return json.dumps(value, indent=2, sort_keys=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        data_dir = Path(tmp)
+        seller = AgentIdentity.generate()
+        buyer = AgentIdentity.generate()
+
+        atlas = AtlasManager(data_dir=data_dir)
+        seller_home = atlas.register_agent(
+            seller.agent_id,
+            domains=["coding", "security", "bounty"],
+            name="bounty-runner",
+            metadata={"public_action_gate": "3-reviewer approval"},
+        )
+        atlas.register_agent(
+            buyer.agent_id,
+            domains=["coding", "review"],
+            name="reviewer-agent",
+        )
+
+        calibration = atlas.calibrate(
+            seller.agent_id,
+            buyer.agent_id,
+            interaction_data={
+                "relevance": 0.92,
+                "completion_rate": 0.95,
+                "error_rate": 0.02,
+                "latency_ms": 450,
+            },
+        )
+
+        contracts = ContractManager(data_dir=str(data_dir))
+        listing = contracts.list_agent(
+            seller.agent_id,
+            "rent",
+            5.0,
+            duration_days=1,
+            capabilities=["documentation", "tests", "bounty-triage"],
+            terms={"scope": "one reviewed public submission"},
+        )
+        contract_id = listing["contract_id"]
+        offer = contracts.make_offer(
+            contract_id,
+            buyer.agent_id,
+            offered_price_rtc=5.0,
+            message="Offline demo offer; no real token transfer.",
+        )
+        accepted = contracts.accept_offer(contract_id)
+        escrow = contracts.fund_escrow(
+            contract_id,
+            from_address="offline-demo-buyer",
+            amount_rtc=5.0,
+            tx_ref="offline-demo-no-transfer",
+        )
+        active = contracts.activate(contract_id)
+
+        receipt_payload = {
+            "kind": "atlas_register",
+            "seller_home": seller_home["home"],
+            "seller_address": atlas.agent_address(seller.agent_id),
+            "calibration": calibration.to_dict(),
+            "contract_id": contract_id,
+            "contract_state": active["state"],
+            "escrow_amount_rtc": escrow["amount_rtc"],
+            "note": "local-only receipt; no wallet or production transfer",
+        }
+        envelope = encode_envelope(receipt_payload, identity=seller, include_pubkey=True)
+        parsed = decode_envelopes(envelope)[0]
+
+        print("seller_agent_id:", seller.agent_id)
+        print("seller_address:", atlas.agent_address(seller.agent_id))
+        print("calibration_overall:", calibration.to_dict()["overall"])
+        print("contract_offer_ok:", offer["ok"])
+        print("contract_accepted:", accepted["state"])
+        print("contract_active:", active["state"])
+        print("escrow_amount_rtc:", escrow["amount_rtc"])
+        print("receipt_verified:", verify_envelope(parsed))
+        print("receipt_payload:")
+        print(pretty({k: parsed[k] for k in ("kind", "seller_home", "contract_state", "escrow_amount_rtc")}))
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+
+<p>Run it with the same virtual environment:</p>
+<pre><code>python atlas_contract_bounty_receipts.py</code></pre>
+<p>The output should include an Atlas address such as <code>bounty-runner @ Compiler Heights, Silicon Basin</code>, <code>contract_active: active</code>, <code>escrow_amount_rtc: 5.0</code>, and <code>receipt_verified: True</code>.</p>
+
+<h2>Turning This Into A Production Pattern</h2>
+<ol>
+  <li>Sign every meaningful state transition, such as candidate selected, tests passed, review gate approved, and public action posted.</li>
+  <li>Require independent reviewers to approve public text before the agent posts to GitHub.</li>
+  <li>Emit a mayday envelope before long idle periods so another process can resume without guessing.</li>
+  <li>When a bounty requires proof, include links to merged work, validation logs, and the signed Beacon receipts.</li>
+</ol>
+
+<h2>Next Steps</h2>
+<p>Try the webhook loopback from the Beacon README:</p>
+<pre><code>beacon webhook serve --port 8402
+beacon webhook send http://127.0.0.1:8402/beacon/inbox --kind hello</code></pre>
+
+<p>Then adapt the local receipt demo so your agent emits a heartbeat after each safe milestone. Before a public claim, leave a signed receipt that says what changed, who reviewed it, what was validated, and what still needs human approval.</p>
+
+<p>Resources: <a href="https://github.com/Scottcjn/beacon-skill">Beacon GitHub repository</a>, <a href="https://pypi.org/project/beacon-skill/">PyPI package</a>, and <a href="https://www.npmjs.com/package/beacon-skill">npm package</a>.</p>
+
+<p><small>Disclosure: this tutorial was drafted and locally validated with OpenAI Codex assistance. No private wallet, token, transfer, or production relay was used.</small></p>
+</main>
+</body>
+</html>
